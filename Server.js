@@ -60,7 +60,10 @@ function apiLaden(domainId) {
   });
   var domains = kern.DOMAINS.filter(function (d) { return wahr_(d.active) && d.spreadsheet_id; });
   if (!domains.length) throw new Error('Im Blatt DOMAINS ist keine aktive Domain mit Datei-ID eingetragen.');
-  var domain = finde_(domains, 'domain_id', domainId) || domains[0];
+  var email = Session.getActiveUser().getEmail();
+  var ansicht = ansicht_(ss, email);
+  // Ohne Vorgabe dort weitermachen, wo die Person zuletzt war.
+  var domain = finde_(domains, 'domain_id', domainId) || finde_(domains, 'domain_id', letzteDomain_(ansicht)) || domains[0];
   var jahr = Number((finde_(kern.CONFIG, 'key', 'plan_year') || {}).value) || new Date().getFullYear();
 
   var eff = {};
@@ -79,9 +82,9 @@ function apiLaden(domainId) {
     if (aktiv[z.cpn]) (ofgCpn[z.ofg_id] = ofgCpn[z.ofg_id] || []).push(z.cpn);
   });
 
-  var email = Session.getActiveUser().getEmail();
   return JSON.stringify({
     nutzer: email,
+    ansicht: ansicht,
     domain: domain.domain_id,
     domains: domains.map(function (d) { return { id: d.domain_id, name: d.name }; }),
     jahr: jahr,
@@ -129,6 +132,45 @@ function ausgabe_(def, z) {
     o[f] = art === 'zahl' ? Number(z[f]) || 0 : art === 'wahr' ? wahr_(z[f]) : z[f];
   });
   return o;
+}
+
+// ───────────────────────── ANSICHT ─────────────────────────
+
+/**
+ * Merkt sich je Person Baumbreite, Filter und letzte Stelle im Blatt ANSICHTEN
+ * von BOM_KERN. Das Blatt legt die App beim ersten Mal selbst an.
+ */
+function apiAnsicht(json) {
+  var email = Session.getActiveUser().getEmail();
+  if (!email) return '';
+  if (typeof json !== 'string' || json.length > 45000) throw new Error('Die gemerkte Ansicht ist zu groß.');
+  JSON.parse(json);
+  var sperre = LockService.getScriptLock();
+  if (!sperre.tryLock(10000)) throw new Error('Gerade beschäftigt.');
+  try {
+    var ss = kernDatei_();
+    var sh = ss.getSheetByName('ANSICHTEN');
+    if (!sh) {
+      sh = ss.insertSheet('ANSICHTEN', ss.getSheets().length);
+      sh.getRange(1, 1, 1, 3).setValues([['email', 'ansicht', 'updated_at']]).setFontWeight('bold');
+    }
+    var i = oeffne_(ss, 'ANSICHTEN').index[email];
+    var zeile = i === undefined ? sh.getLastRow() + 1 : i + 2;
+    platz_(sh, zeile);
+    sh.getRange(zeile, 1, 1, 3).setValues([[email, json, new Date().toISOString()]]);
+  } finally {
+    sperre.releaseLock();
+  }
+  return '';
+}
+
+function ansicht_(ss, email) {
+  if (!email || !ss.getSheetByName('ANSICHTEN')) return '';
+  return (finde_(lese_(ss, 'ANSICHTEN'), 'email', email) || {}).ansicht || '';
+}
+
+function letzteDomain_(ansicht) {
+  try { return JSON.parse(ansicht).dom; } catch (e) { return ''; }
 }
 
 // ───────────────────────── RECHTE ─────────────────────────
